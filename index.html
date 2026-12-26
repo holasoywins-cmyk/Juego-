@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minijuegos NERV online</title>
+<style>
+body{margin:0;background:#120a1f;color:#8dff5a;font:16px/1.5 system-ui,sans-serif;text-align:center}
+main{max-width:360px;margin:auto;padding:24px 16px}
+button,input{font:inherit;border-radius:10px;border:2px solid #ff8a1f;padding:10px 14px}
+button{background:#6b2fb3;color:#fff;cursor:pointer}
+input{background:#23123d;color:#8dff5a;width:8em;text-align:center;text-transform:uppercase}
+#menu{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+#menu button{font-size:.85rem;padding:6px 10px;background:#23123d}
+#menu button.activo{background:#ff8a1f;color:#120a1f}
+#tablero{display:grid;gap:8px;margin:16px 0}
+#tablero button{aspect-ratio:1;font-size:2.4rem;background:#23123d;padding:0;min-width:0;color:#8dff5a}
+#tablero button.gana{background:#ff8a1f;box-shadow:0 0 18px #ff8a1f}
+#tablero.cuatro{gap:4px}
+#tablero.cuatro button{border-radius:50%;font-size:1.5rem}
+#tablero.memoria button{font-size:2rem}
+#tablero.cajas{grid-template-columns:28px 1fr 28px 1fr 28px 1fr 28px;gap:0}
+#tablero.cajas button{aspect-ratio:auto;border:0;border-radius:4px;background:#3b2463;min-height:28px}
+#tablero.cajas button.X{background:#ff8a1f}
+#tablero.cajas button.O{background:#8dff5a}
+#tablero.damas,#tablero.reversi{gap:2px}
+#tablero.damas button,#tablero.reversi button{border-radius:4px;border-width:1px;font-size:1.3rem}
+#tablero.damas button.clara{background:#c9a2ff;border-color:#c9a2ff}
+#tablero.damas button.gana{background:#ff8a1f}
+#tablero.naval{gap:4px}
+#tablero.naval button{font-size:1.4rem}
+.rotulo{grid-column:1/-1;margin-top:8px}
+.mini{aspect-ratio:2;display:grid;place-items:center;background:#23123d;border-radius:4px;font-size:.9rem}
+.punto{width:12px;height:12px;border-radius:50%;background:#c9a2ff;place-self:center}
+.caja{display:grid;place-items:center;aspect-ratio:1;font-size:2rem}
+body::before{content:"";display:block;height:12px;background:repeating-linear-gradient(-45deg,#ff8a1f 0 10px,#120a1f 10px 20px)}
+h1{color:#ff8a1f;text-transform:uppercase;letter-spacing:.08em;font-size:1.6rem}
+#codigo{font-size:2rem;letter-spacing:.2em;font-weight:700}
+#reacciones{display:flex;justify-content:center;gap:6px;margin:12px 0}
+#reacciones button{font-size:1.4rem;padding:6px 10px;background:#23123d}
+#mensajes{height:150px;overflow-y:auto;background:#23123d;border-radius:10px;padding:8px;text-align:left;overflow-wrap:anywhere}
+#mensajes p{margin:4px 0}
+#mensajes .mio{text-align:right;color:#c9a2ff}
+#envio{display:flex;gap:6px;margin-top:8px}
+#texto{flex:1;min-width:0;text-align:left;text-transform:none}
+.vuela{position:fixed;bottom:20%;left:50%;font-size:4rem;pointer-events:none;animation:vuela 1.6s ease-out forwards}
+@keyframes vuela{to{transform:translateY(-55vh) scale(1.5);opacity:0}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Minijuegos // NERV</h1>
+  <p><button type="button" id="musica">🔇 Música</button> <button type="button" id="siguiente">⏭️ Canción</button></p>
+  <div id="inicio">
+    <p><button id="crear">Crear partida</button></p>
+    <p>o entra con un código:</p>
+    <p><input id="entrada" maxlength="6" placeholder="CÓDIGO" aria-label="Código de partida"> <button id="unirse">Unirse</button></p>
+  </div>
+  <p id="codigo"></p>
+  <p><button id="compartir" hidden>📲 Enviar invitación</button></p>
+  <p id="estado" aria-live="polite"></p>
+  <div id="juego" hidden>
+    <div id="menu"></div>
+    <div id="tablero"></div>
+    <p id="marcador"></p>
+    <button id="otra" hidden>Jugar otra</button>
+    <div id="reacciones" aria-label="Reacciones"></div>
+    <div id="mensajes" aria-live="polite"></div>
+    <form id="envio">
+      <input id="texto" maxlength="200" placeholder="Escribe un mensaje…" aria-label="Mensaje" autocomplete="off">
+      <button>Enviar</button>
+    </form>
+  </div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const PREFIJO = "raya-solcito-";
+let peer, conn, yo, codigo;
+const FICHA = { X: "❌", O: "⭕" };
+const otroDe = f => f === "X" ? "O" : "X";
+const mezclar = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// Busca n fichas seguidas en un tablero de f filas por c columnas
+function seguidas(t, f, c, n){
+  for (let r = 0; r < f; r++) for (let k = 0; k < c; k++) for (const [dr, dk] of [[0,1],[1,0],[1,1],[1,-1]]) {
+    const l = [];
+    for (let i = 0; i < n; i++) {
+      const y = r + dr * i, x = k + dk * i;
+      if (y < 0 || y >= f || x < 0 || x >= c || !t[y*c+x] || t[y*c+x] !== t[r*c+k]) break;
+      l.push(y*c+x);
+    }
+    if (l.length === n) return l;
+  }
+  return null;
+}
+const porLinea = (t, f, c, n) => { const l = seguidas(t, f, c, n); return l ? t[l[0]] : t.every(Boolean) ? "E" : null; };
+const porPuntos = (d, total) => {
+  if (d.due.filter(Boolean).length < total) return null;
+  const x = d.due.filter(v => v === "X").length, o = d.due.filter(v => v === "O").length;
+  return x > o ? "X" : o > x ? "O" : "E";
+};
+const LADOS = r => [r - 7, r + 7, r - 1, r + 1];
+const CAJAS = [8,10,12,22,24,26,36,38,40];
+
+// Damas: X sube, O baja. Comer no es obligatorio, pero un salto en cadena se sigue
+function saltos(t, p){
+  const v = t[p]; if (!v) return [];
+  const r = Math.floor(p / 8), c = p % 8, res = [];
+  const filas = v.length > 1 ? [-1, 1] : v === "X" ? [-1] : [1];
+  for (const dr of filas) for (const dc of [-1, 1]) {
+    const y = r + dr, x = c + dc;
+    if (y < 0 || y > 7 || x < 0 || x > 7) continue;
+    if (!t[y*8+x]) { res.push({ a: y*8+x }); continue; }
+    const y2 = y + dr, x2 = x + dc;
+    if (t[y*8+x][0] !== v[0] && y2 >= 0 && y2 <= 7 && x2 >= 0 && x2 <= 7 && !t[y2*8+x2]) res.push({ a: y2*8+x2, come: y*8+x });
+  }
+  return res;
+}
+// Reversi: fichas rivales que se voltean al jugar en p
+function volteadas(t, p, f){
+  if (t[p]) return [];
+  const res = [];
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue;
+    let y = Math.floor(p / 8) + dr, x = p % 8 + dc; const l = [];
+    while (y >= 0 && y < 8 && x >= 0 && x < 8 && t[y*8+x] === otroDe(f)) { l.push(y*8+x); y += dr; x += dc; }
+    if (l.length && y >= 0 && y < 8 && x >= 0 && x < 8 && t[y*8+x] === f) res.push(...l);
+  }
+  return res;
+}
+const puede = (t, f) => t.some((_, i) => volteadas(t, i, f).length);
+function flota(){
+  const celdas = new Set();
+  for (const largo of [3, 2, 2]) {
+    let b;
+    do {
+      const h = Math.random() < .5, r = Math.floor(Math.random() * (h ? 6 : 7 - largo)), c = Math.floor(Math.random() * (h ? 7 - largo : 6));
+      b = Array.from({ length: largo }, (_, i) => (r + (h ? 0 : i)) * 6 + c + (h ? i : 0));
+    } while (b.some(x => celdas.has(x)));
+    b.forEach(x => celdas.add(x));
+  }
+  return [...celdas];
+}
+const aciertos = (d, f) => d.tiros[f].filter(i => d.barcos[otroDe(f)].includes(i)).length;
+
+// mover() devuelve true si el turno pasa al rival
+const JUEGOS = {
+  raya: {
+    nombre: "3 en raya",
+    nuevo: () => ({ t: Array(9).fill("") }),
+    mover(d, i, f){ if (d.t[i] !== "") return null; d.t[i] = f; return true; },
+    ganador: d => porLinea(d.t, 3, 3, 3)
+  },
+  cuatro: {
+    nombre: "4 en línea",
+    nuevo: () => ({ t: Array(42).fill("") }),
+    mover(d, i, f){
+      for (let r = 5; r >= 0; r--) { const p = r * 7 + i % 7; if (!d.t[p]) { d.t[p] = f; return true; } }
+      return null;
+    },
+    ganador: d => porLinea(d.t, 6, 7, 4)
+  },
+  cajas: {
+    nombre: "Puntos y cajas",
+    nuevo: () => ({ lineas: Array(49).fill(""), due: Array(9).fill("") }),
+    mover(d, i, f){
+      const r = Math.floor(i / 7), c = i % 7;
+      if ((r + c) % 2 !== 1 || d.lineas[i]) return null;
+      d.lineas[i] = f;
+      let gano = false;
+      CAJAS.forEach((p, n) => { if (!d.due[n] && LADOS(p).every(l => d.lineas[l])) { d.due[n] = f; gano = true; } });
+      return !gano;
+    },
+    ganador: d => porPuntos(d, 9)
+  },
+  memoria: {
+    nombre: "Memoria",
+    nuevo: () => ({ cartas: mezclar([..."🐧🌙☀️💙🍜🚀💌🎧"].filter(x => x !== "\uFE0F").flatMap(x => { const e = x === "☀" ? "☀️" : x; return [e, e]; })), abiertas: [], due: Array(16).fill("") }),
+    mover(d, i, f){
+      if (d.due[i] || d.abiertas.includes(i) || d.abiertas.length === 2) return null;
+      d.abiertas.push(i);
+      if (d.abiertas.length < 2) return false;
+      const [a, b] = d.abiertas;
+      if (d.cartas[a] === d.cartas[b]) { d.due[a] = d.due[b] = f; d.abiertas = []; return false; }
+      setTimeout(() => {
+        if (st.d !== d) return;
+        d.abiertas = []; st.turno = otroDe(f); enviar();
+      }, 1200);
+      return false;
+    },
+    ganador: d => porPuntos(d, 16)
+  },
+  damas: {
+    nombre: "Damas",
+    nuevo: () => ({ t: Array.from({ length: 64 }, (_, i) => (Math.floor(i / 8) + i % 8) % 2 ? (i < 24 ? "O" : i >= 40 ? "X" : "") : ""), sel: null, sigue: false, fin: null }),
+    mover(d, i, f){
+      if (i > 63) return null;
+      if (d.t[i] && d.t[i][0] === f) { if (d.sigue) return null; d.sel = i; return false; }
+      if (d.sel === null || d.t[d.sel]?.[0] !== f) return null;
+      const m = saltos(d.t, d.sel).find(m => m.a === i && (!d.sigue || m.come !== undefined));
+      if (!m) return null;
+      let ficha = d.t[d.sel];
+      d.t[d.sel] = "";
+      const corona = ficha.length === 1 && Math.floor(i / 8) === (f === "X" ? 0 : 7);
+      if (corona) ficha += "R";
+      d.t[i] = ficha;
+      if (m.come !== undefined) {
+        d.t[m.come] = "";
+        if (!corona && saltos(d.t, i).some(s => s.come !== undefined)) { d.sel = i; d.sigue = true; return false; }
+      }
+      d.sel = null; d.sigue = false;
+      if (!d.t.some((v, p) => v && v[0] !== f && saltos(d.t, p).length)) d.fin = f;
+      return true;
+    },
+    ganador: d => d.fin
+  },
+  reversi: {
+    nombre: "Reversi",
+    nuevo: () => { const t = Array(64).fill(""); t[27] = t[36] = "O"; t[28] = t[35] = "X"; return { t, fin: null }; },
+    mover(d, i, f){
+      if (i > 63) return null;
+      const v = volteadas(d.t, i, f);
+      if (!v.length) return null;
+      [i, ...v].forEach(p => d.t[p] = f);
+      if (puede(d.t, otroDe(f))) return true;
+      if (!puede(d.t, f)) {
+        const x = d.t.filter(c => c === "X").length, o = d.t.filter(c => c === "O").length;
+        d.fin = x > o ? "X" : o > x ? "O" : "E";
+      }
+      return false;
+    },
+    ganador: d => d.fin
+  },
+  naval: {
+    nombre: "Batalla naval",
+    nuevo: () => ({ barcos: { X: flota(), O: flota() }, tiros: { X: [], O: [] } }),
+    mover(d, i, f){ if (i > 35 || d.tiros[f].includes(i)) return null; d.tiros[f].push(i); return true; },
+    ganador: d => aciertos(d, "X") === 7 ? "X" : aciertos(d, "O") === 7 ? "O" : null
+  },
+  ppt: {
+    nombre: "Piedra, papel o tijera",
+    libre: true,
+    nuevo: () => ({ X: null, O: null }),
+    mover(d, i, f){ if (d[f] !== null || i < 0 || i > 2) return null; d[f] = i; return false; },
+    ganador: d => d.X === null || d.O === null ? null : d.X === d.O ? "E" : (d.X - d.O + 3) % 3 === 1 ? "X" : "O"
+  }
+};
+
+let st = { juego: "raya", turno: "X", inicia: "X", puntos: { X: 0, O: 0 }, d: JUEGOS.raya.nuevo() };
+const ganador = () => JUEGOS[st.juego].ganador(st.d);
+const decir = m => $("estado").textContent = m;
+
+function pedir(i){
+  if (!conn || !conn.open || ganador()) return;
+  if (!JUEGOS[st.juego].libre && st.turno !== yo) return;
+  if (yo === "X") jugar(i, "X"); else conn.send({ tipo: "jugada", i, juego: st.juego });
+}
+
+// El que crea la partida (X) lleva el estado y lo envía al otro
+function jugar(i, f){
+  const J = JUEGOS[st.juego];
+  if (ganador() || (!J.libre && st.turno !== f) || !Number.isInteger(i) || i < 0 || i > 63) return;
+  const pasa = J.mover(st.d, i, f);
+  if (pasa === null) return;
+  const g = ganador();
+  if (g && g !== "E") st.puntos[g]++;
+  if (pasa) st.turno = otroDe(f);
+  enviar();
+}
+function empezar(juego){
+  st.juego = juego; st.turno = st.inicia; st.d = JUEGOS[juego].nuevo();
+  enviar();
+}
+function revancha(){
+  if (!ganador()) return;
+  st.inicia = otroDe(st.inicia);
+  empezar(st.juego);
+}
+function elegir(juego){
+  if (!JUEGOS[juego] || !conn || !conn.open) return;
+  if (yo === "X") empezar(juego); else conn.send({ tipo: "elegir", juego });
+}
+function enviar(){
+  const oculto = st.juego === "ppt" && !ganador() && st.d.X !== null;
+  let v = oculto ? { ...st, d: { ...st.d, X: -1 } } : st;
+  if (st.juego === "naval") v = { ...st, d: { tiros: st.d.tiros, barcos: { O: st.d.barcos.O, X: st.d.barcos.X.filter(i => st.d.tiros.O.includes(i)) } } };
+  conn.send({ tipo: "estado", st: v });
+  pintar();
+}
+
+Object.entries(JUEGOS).forEach(([id, J]) => {
+  const b = document.createElement("button");
+  b.textContent = J.nombre; b.dataset.id = id;
+  b.onclick = () => { if (id !== st.juego) elegir(id); };
+  $("menu").appendChild(b);
+});
+
+function poner(texto, i, etiqueta, clase){
+  const b = document.createElement("button");
+  b.textContent = texto; b.setAttribute("aria-label", etiqueta);
+  if (clase) b.className = clase;
+  b.onclick = () => pedir(i);
+  $("tablero").appendChild(b);
+}
+function adorno(clase, texto){
+  const x = document.createElement("span");
+  x.className = clase; x.textContent = texto || "";
+  $("tablero").appendChild(x);
+}
+
+function pintar(){
+  const d = st.d, id = st.juego, T = $("tablero"), g = ganador(), rival = otroDe(yo);
+  T.textContent = ""; T.className = id;
+  T.style.gridTemplateColumns = id === "cajas" ? "" : `repeat(${{ raya: 3, cuatro: 7, memoria: 4, ppt: 3, damas: 8, reversi: 8, naval: 6 }[id]},1fr)`;
+  if (id === "raya" || id === "cuatro") {
+    const l = id === "raya" ? seguidas(d.t, 3, 3, 3) : seguidas(d.t, 6, 7, 4);
+    d.t.forEach((v, i) => poner(v ? (id === "raya" ? FICHA[v] : v === "X" ? "🟠" : "🟢") : "", i, "Casilla " + (i + 1), l && l.includes(i) ? "gana" : ""));
+  } else if (id === "memoria") {
+    d.cartas.forEach((e, i) => poner(d.due[i] || d.abiertas.includes(i) ? e : "❔", i, "Carta " + (i + 1), d.due[i] === yo ? "gana" : ""));
+  } else if (id === "cajas") {
+    for (let i = 0; i < 49; i++) {
+      const r = Math.floor(i / 7), c = i % 7;
+      if ((r + c) % 2) poner("", i, "Línea " + i, d.lineas[i]);
+      else if (r % 2) { const du = d.due[CAJAS.indexOf(i)]; adorno("caja", du ? FICHA[du] : ""); }
+      else adorno("punto");
+    }
+  } else if (id === "damas") {
+    const destinos = d.sel !== null && st.turno === yo ? saltos(d.t, d.sel).filter(m => !d.sigue || m.come !== undefined).map(m => m.a) : [];
+    for (let n = 0; n < 64; n++) {
+      const i = yo === "O" ? 63 - n : n, v = d.t[i];
+      const icono = !v ? (destinos.includes(i) ? "·" : "") : v.length > 1 ? (v[0] === "X" ? "🧡" : "💚") : v === "X" ? "🟠" : "🟢";
+      poner(icono, i, "Casilla " + (i + 1), d.sel === i ? "gana" : (Math.floor(i / 8) + i % 8) % 2 ? "" : "clara");
+    }
+  } else if (id === "reversi") {
+    d.t.forEach((v, i) => poner(v ? (v === "X" ? "🟠" : "🟢") : st.turno === yo && volteadas(d.t, i, yo).length ? "·" : "", i, "Casilla " + (i + 1)));
+  } else if (id === "naval") {
+    for (let i = 0; i < 36; i++) poner(d.tiros[yo].includes(i) ? (d.barcos[rival].includes(i) ? "💥" : "🌊") : "", i, "Disparar a " + (i + 1));
+    adorno("rotulo", "Tu flota");
+    for (let i = 0; i < 36; i++) {
+      const barco = d.barcos[yo].includes(i), tiro = d.tiros[rival].includes(i);
+      adorno("mini", barco ? (tiro ? "💥" : "🚢") : tiro ? "🌊" : "");
+    }
+  } else {
+    ["✊","✋","✌️"].forEach((e, i) => poner(e, i, ["Piedra","Papel","Tijera"][i], d[yo] === i ? "gana" : ""));
+  }
+  const manos = ["✊","✋","✌️"];
+  let msg = g ? (g === "E" ? "Empate 🤝" : g === yo ? "¡Ganaste! 🎉" : "Ganó tu rival 💗")
+          : st.turno === yo ? "Tu turno" : "Turno de tu rival…";
+  if (id === "ppt") msg = g ? `${manos[d[yo]]} contra ${manos[d[rival]]} · ${msg}` : d[yo] === null ? "Elige tu jugada" : "Esperando a tu rival…";
+  if (id === "cajas") msg += ` · Tus líneas y cajas: ${FICHA[yo]}`;
+  if (id === "damas" || id === "reversi") msg += ` · Tú: ${yo === "X" ? "🟠" : "🟢"}`;
+  if (id === "naval") msg += ` · Aciertos ${aciertos(d, yo)}/7`;
+  if (id === "cuatro") msg += ` · Tú: ${yo === "X" ? "🟠" : "🟢"}`;
+  decir(msg);
+  $("marcador").textContent = `Partidas ganadas: tú ${st.puntos[yo]} · rival ${st.puntos[rival]}`;
+  $("otra").hidden = !g;
+  [...$("menu").children].forEach(b => b.classList.toggle("activo", b.dataset.id === id));
+}
+
+// Reacciones y mensajes
+const EMOJIS = ["❤️","😂","😘","😮","😤","🥺"];
+function volar(e){
+  const x = document.createElement("span");
+  x.className = "vuela"; x.textContent = e;
+  x.style.left = (15 + Math.random() * 60) + "%";
+  document.body.appendChild(x);
+  setTimeout(() => x.remove(), 1700);
+}
+function anotar(texto, mio){
+  const p = document.createElement("p");
+  p.textContent = texto;
+  if (mio) p.className = "mio";
+  $("mensajes").appendChild(p);
+  $("mensajes").scrollTop = $("mensajes").scrollHeight;
+}
+EMOJIS.forEach(e => {
+  const b = document.createElement("button");
+  b.textContent = e;
+  b.onclick = () => { if (conn && conn.open) { conn.send({ tipo: "reaccion", e }); volar(e); } };
+  $("reacciones").appendChild(b);
+});
+$("envio").onsubmit = ev => {
+  ev.preventDefault();
+  const m = $("texto").value.trim();
+  if (!m || !conn || !conn.open) return;
+  conn.send({ tipo: "chat", m });
+  anotar(m, true);
+  $("texto").value = "";
+};
+
+function conectar(c){
+  conn = c;
+  c.on("open", () => {
+    $("juego").hidden = false; $("codigo").textContent = ""; $("compartir").hidden = true;
+    if (yo === "X") enviar(); else pintar();
+  });
+  c.on("data", d => {
+    if (d.tipo === "reaccion") { if (EMOJIS.includes(d.e)) volar(d.e); return; }
+    if (d.tipo === "chat") return anotar(String(d.m).slice(0, 200), false);
+    if (yo === "X") {
+      if (d.tipo === "jugada" && d.juego === st.juego) jugar(d.i, "O");
+      if (d.tipo === "otra") revancha();
+      if (d.tipo === "elegir" && JUEGOS[d.juego]) empezar(d.juego);
+    }
+    else if (d.tipo === "estado") { st = d.st; pintar(); }
+  });
+  c.on("close", () => { decir("Se cortó la conexión. Recarguen y creen otra partida."); $("otra").hidden = true; });
+}
+
+function fallo(e){
+  decir(e.type === "peer-unavailable" ? "No existe esa partida. Revisa el código."
+      : "No se pudo conectar. Revisa el internet y recarga.");
+  $("inicio").hidden = false;
+}
+function sinLibreria(){
+  if (window.Peer) return false;
+  decir("No cargó la conexión. Revisa el internet y recarga.");
+  return true;
+}
+
+$("crear").onclick = () => {
+  if (sinLibreria()) return;
+  yo = "X";
+  codigo = Array.from({ length: 6 }, () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)]).join("");
+  $("inicio").hidden = true; decir("Conectando…");
+  peer = new Peer(PREFIJO + codigo);
+  peer.on("open", () => { $("codigo").textContent = codigo; $("compartir").hidden = false; decir("Envía el código y espera sin cerrar la página."); });
+  peer.on("connection", c => { if (conn && conn.open) c.close(); else conectar(c); });
+  peer.on("error", fallo);
+};
+
+$("unirse").onclick = () => {
+  if (sinLibreria()) return;
+  const cod = $("entrada").value.trim().toUpperCase();
+  if (cod.length !== 6) return decir("El código tiene 6 caracteres.");
+  yo = "O";
+  $("inicio").hidden = true; decir("Conectando…");
+  if (peer) peer.destroy();
+  peer = new Peer();
+  peer.on("open", () => conectar(peer.connect(PREFIJO + cod, { reliable: true })));
+  peer.on("error", fallo);
+};
+
+$("compartir").onclick = () => {
+  const enlace = location.protocol.startsWith("http") ? " " + location.href.split("#")[0] + "#" + codigo : "";
+  window.open("https://wa.me/?text=" + encodeURIComponent(`Juguemos minijuegos 🟣 Código: ${codigo}${enlace}`), "_blank", "noopener");
+};
+$("otra").onclick = () => { if (yo === "X") revancha(); else conn.send({ tipo: "otra" }); };
+if (location.hash.length === 7) $("entrada").value = location.hash.slice(1);
+
+// Música: música_1.mp3 ... música_10.mp3 (o sin tilde) junto a index.html
+const PISTAS = Array.from({ length: 10 }, (_, i) => i + 1).flatMap(n => [`música_${n}.mp3`, `musica_${n}.mp3`]);
+const audio = new Audio();
+audio.volume = 0.5;
+let pista = 0, sonando = false, fallos = 0;
+function tocar(){
+  if (!audio.getAttribute("src")) audio.src = PISTAS[pista];
+  audio.play().catch(() => {});
+}
+function saltar(){
+  pista = (pista + 1) % PISTAS.length;
+  audio.src = PISTAS[pista];
+  if (sonando) tocar();
+}
+function estadoMusica(v){
+  sonando = v;
+  $("musica").textContent = v ? "🔊 Música" : "🔇 Música";
+}
+audio.onplaying = () => fallos = 0;
+audio.onended = saltar;
+audio.onerror = () => {
+  if (++fallos >= PISTAS.length) { estadoMusica(false); fallos = 0; return decir("No se encontraron canciones."); }
+  saltar();
+};
+$("musica").onclick = () => {
+  estadoMusica(!sonando);
+  if (sonando) { fallos = 0; if (audio.error) audio.src = PISTAS[pista]; tocar(); } else audio.pause();
+};
+$("siguiente").onclick = () => {
+  fallos = 0; estadoMusica(true);
+  // salta a la siguiente canción, no a la otra forma de escribir el mismo número
+  pista = (pista - pista % 2 + 1) % PISTAS.length;
+  saltar();
+};
+</script>
+</body>
+</html>
